@@ -691,7 +691,10 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
     private _running = '';
     private _runsSubscription = 0;
     /** The ▶ beside each macro's name, by macro id: it becomes a pause. */
-    private _runButtons = new Map<string, Gtk.Button>();
+    /** Start and Stop on the page's top line, painted with what is running. */
+    private _runControls: { start: Gtk.Button; stop: Gtk.Button } | null = null;
+    /** Each macro's line, marked while that macro runs — it may be folded. */
+    private _macroRows = new Map<string, Gtk.Widget>();
 
     // The selected row: click one and a recording goes there, and the macro
     // holding it continues from there. One across the whole page, in whichever
@@ -1317,7 +1320,8 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
         this._targetRows.clear();
         this._selectableRows.clear();
         this._markedRow = undefined;
-        this._runButtons.clear();
+        this._runControls = null;
+        this._macroRows.clear();
         this._recordControls = [];
         this._highlighted = [];
 
@@ -1335,6 +1339,25 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
             this._rebuildMacros();
         });
         const headerButtons = new Gtk.Box({ spacing: 6, valign: Gtk.Align.CENTER });
+        // Start and Stop are for everything: every macro switched on starts —
+        // each where its selected row is, or at its top — and Stop ends them
+        // all. Which macros take part is their switch, not a button of their own.
+        const labelled = (icon: string, label: string, tooltip: string, onClick: () => void) => {
+            const content = new Gtk.Box({ spacing: 6 });
+            content.append(new Gtk.Image({ icon_name: icon }));
+            content.append(new Gtk.Label({ label }));
+            const button = new Gtk.Button({ child: content, tooltip_text: tooltip, valign: Gtk.Align.CENTER });
+            on(button, 'clicked', onClick);
+            return button;
+        };
+        this._runControls = {
+            start: labelled('media-playback-start-symbolic', _('Start'),
+                _('Start every macro that is switched on'), () => this._runAll('run')),
+            stop: labelled('media-playback-stop-symbolic', _('Stop'),
+                _('Stop every macro that is running'), () => this._runAll('stop')),
+        };
+        headerButtons.append(this._runControls.start);
+        headerButtons.append(this._runControls.stop);
         headerButtons.append(this._livePopupButton(new Gtk.MenuButton({
             label: _('Collections'),
             valign: Gtk.Align.CENTER,
@@ -1404,33 +1427,28 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
             });
         }
 
-        // The ▶ beside each macro is the other half of this: a macro whose steps
-        // are all inside folded bodies would otherwise show nothing at all.
+        // The macro's own line is the other half of this: a folded macro, or
+        // one whose steps are all inside folded bodies, would otherwise show
+        // nothing at all.
         const running = new Set(paths.map(entry => entry.macro));
-        for (const [macroId, button] of this._runButtons) {
-            this._setRunButton(button, running.has(macroId));
+        for (const [macroId, row] of this._macroRows) {
+            setClass(row, 'macroclickwerk-running-block', running.has(macroId));
         }
-    }
-
-    private _setRunButton(button: Gtk.Button, running: boolean): void {
-        button.set_icon_name(running
-            ? 'media-playback-pause-symbolic'
-            : 'media-playback-start-symbolic');
-        button.set_tooltip_text(running
-            ? _('Pause — the next ▶ continues from where this got to')
-            : _('Run this macro now'));
-        if (running) {
-            button.add_css_class('macroclickwerk-running-icon');
-        } else {
-            button.remove_css_class('macroclickwerk-running-icon');
+        if (this._runControls) {
+            const doc = this._store.document;
+            const waiting = this._store.macros.filter(macro =>
+                macroEnabled(macro) && macroLive(doc, macro) && !running.has(macro.id));
+            this._runControls.start.set_sensitive(waiting.length > 0);
+            setClass(this._runControls.start, 'macroclickwerk-running-icon', running.size > 0);
+            this._runControls.stop.set_sensitive(running.size > 0);
         }
     }
 
     /** The line under a macro's name: what the switch beside it means. */
     private _macroHint(macro: Macro): string {
         return macroEnabled(macro)
-            ? _('On — runs with the others when you press Run')
-            : _('Off — only runs from its own ▶');
+            ? _('On — Start runs it, with the others that are on')
+            : _('Off — Start leaves it out');
     }
 
     /**
@@ -1648,18 +1666,6 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
     }
 
     /**
-     * Put the mark back on a macro's first step — where a run starts when it
-     * has not been told otherwise. Said in the editor rather than left to the
-     * shell's own forgetting, so the blue lands on the macro whose button was
-     * pressed rather than on whichever one was last worked on. A macro with no
-     * steps has only its end to point at.
-     */
-    private _selectTop(macro: Macro): void {
-        const first = macro.body[0];
-        this._selectTarget(macro.id, first ? `after:${first.id}` : `end:${macro.id}`);
-    }
-
-    /**
      * Make a row's spot the selection: which macro is being worked on, and
      * where recordings land. Written only on change, so re-selecting the same
      * row does not churn `changed::` signals.
@@ -1728,10 +1734,6 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
         } catch {
             return [];
         }
-    }
-
-    private _runningMacroIds(): string[] {
-        return this._runningPaths().map(entry => entry.macro);
     }
 
     /**
@@ -1826,30 +1828,6 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
         // were three lines for one.
         const group = new Adw.PreferencesGroup();
 
-        // Its own ▶, whether it is switched on or not: the switch is about the
-        // next press of Run, this is about now. It turns into a Pause while the
-        // macro is going, which is also how the editor shows that it is — the
-        // panel icon is a long way from the window you are looking at.
-        const runButton = iconButton('media-playback-start-symbolic',
-            _('Run this macro now'),
-            () => this._runMacroNow(macro.id,
-                this._runningMacroIds().includes(macro.id) ? 'pause' : 'run'));
-        this._runButtons.set(macro.id, runButton);
-
-        // Beside it always, not only while something is running. Both buttons
-        // end a run; the difference is where the next ▶ begins — here, or at
-        // the top — and that is a choice worth two buttons rather than one that
-        // guesses. Left standing when nothing is running because the second
-        // half of what it does still applies: it is how you say "back to the
-        // top" to a macro you last ran halfway through, without hunting for the
-        // first row to click on.
-        const stopButton = iconButton('media-playback-stop-symbolic',
-            _('Stop — ends the run, and the next ▶ starts from the top'),
-            () => {
-                this._runMacroNow(macro.id, 'stop');
-                this._selectTop(macro);
-            });
-
         // What the switch means is its tooltip, and changes with it.
         const enabled = new Gtk.Switch({
             active: macroEnabled(macro),
@@ -1920,10 +1898,11 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
         };
         // The order every line in the editor keeps: what this line is about,
         // then ▶, then the bin last.
-        for (const widget of [step(-1), step(1), exclusive, enabled, runButton, stopButton, more, remove]) {
+        for (const widget of [step(-1), step(1), exclusive, enabled, more, remove]) {
             nameRow.add_suffix(widget);
         }
         group.add(nameRow);
+        this._macroRows.set(macro.id, nameRow);
 
         // Folded, a macro is its one line: the arrow on the left, the way a
         // Repeat or an If folds, and remembered the same way. Drawn that way
@@ -2187,7 +2166,7 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
      * the left; on the right what the step does, then the bin, then the
      * chevron. A step that does not fold still keeps the chevron's slot, so
      * the bin makes one straight column down the page. There is no ▶ per
-     * step: click a row and the macro's own ▶ starts there, and running one
+     * step: click a row and Start begins this macro there, and running one
      * step alone is in the right-click menu.
      * Only a repeat and an if fold: a repeat over its body, an if over its
      * condition and its branches. Nothing else has anything to hide.
@@ -3516,7 +3495,7 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
     private _recordInto(macroId: string, target: string): void {
         this._selectTarget(macroId, target);
         this._askShell('record', {}, {
-            minimize: true,
+            minimize: this._hideWhilePicking(),
             presentOn: answer => !(answer.ok && answer.recording),
             onResult: answer => {
                 if (!answer.ok) {
@@ -3529,7 +3508,7 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
     /** Watch for one click or move and append it as a step. */
     private _captureStepInto(macroId: string, parentStepId: string | null, listKey: string | null): void {
         this._askShell('capture-step', { macroId, parentStepId, listKey }, {
-            minimize: true,
+            minimize: this._hideWhilePicking(),
             onResult: answer => {
                 if (!answer.ok) {
                     this._toast(`capture failed: ${answer.message ?? 'unknown reason'}`);
@@ -3542,25 +3521,20 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
     /**
      * The menu a step's row opens on a right click.
      *
-     * The ▶ at the top of the macro starts from the selected row — click a
-     * step, press ▶. The menu says the two things that does not: "Run from
-     * here" is that in one go, from a right click that need not move the
-     * selection first; "Run this step only" does the one step and stops,
-     * for the kinds that are one action each.
+     * Start, at the top of the page, runs every macro switched on, each
+     * from its selected row; this is the one thing it does not do: "Run this
+     * step only" does the one step and stops, for the kinds that are one
+     * action each, to try it without running anything else.
      */
     private _stepMenu(macro: Macro, step: Step, row: Gtk.Widget, x: number, y: number): void {
-        const choices: Choice[] = [{
-            label: _('Run from here'),
-            tooltip: _('Start the macro at this step and carry on from it'),
-            run: () => this._runFrom(macro, step),
-        }];
-        if (RUNNABLE_ALONE.includes(step.kind)) {
-            choices.push({
-                label: _('Run this step only'),
-                tooltip: _('Do this one step now, on the real screen'),
-                run: () => this._runStepNow(macro.id, step),
-            });
+        if (!RUNNABLE_ALONE.includes(step.kind)) {
+            return;   // nothing to offer: the step is not one action on its own
         }
+        const choices: Choice[] = [{
+            label: _('Run this step only'),
+            tooltip: _('Do this one step now, on the real screen'),
+            run: () => this._runStepNow(macro.id, step),
+        }];
         const popover = this._choicePopover(choices);
         popover.set_position(Gtk.PositionType.BOTTOM);
         popover.set_parent(row);
@@ -3579,27 +3553,6 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
     }
 
     /**
-     * Start this macro at this step. The mark moves here too: it is what the
-     * editor highlights and where a pause would continue from, so leaving it
-     * pointing at some other row would make the next press disagree with this
-     * one. The step is named in the request as well, so the run does not depend
-     * on the mark's write arriving first.
-     */
-    private _runFrom(macro: Macro, step: Step): void {
-        this._selectTarget(macro.id, `after:${step.id}`);
-        this._save();
-        this._window?.minimize();
-        this._askShell('run-macro', { macroId: macro.id, action: 'run', at: step.id }, {
-            onResult: answer => {
-                if (!answer.ok) {
-                    this._window?.present();
-                    this._toast(answer.message ?? _('it did not run'));
-                }
-            },
-        });
-    }
-
-    /**
      * Do one step on the real screen, right now. The window gets out of the way
      * first for anything aimed at a position, or the click would land on this
      * window instead of on whatever you are pointing it at; a wait has nothing
@@ -3608,7 +3561,7 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
     private _runStepNow(macroId: string, step: Step): void {
         this._save();   // the shell runs what is in the document, not what is on screen
         this._askShell('run-step', { macroId, stepId: step.id }, {
-            minimize: step.kind !== 'wait',
+            minimize: step.kind !== 'wait' && this._hideWhilePicking(),
             onResult: answer => {
                 if (!answer.ok) {
                     this._toast(`${this._describe(step)}: ${answer.message ?? _('it did not run')}`);
@@ -3623,17 +3576,16 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
     }
 
     /**
-     * Start or stop one macro from the button beside its name. The window gets
-     * out of the way first, the same as for a single step: whatever the macro
-     * clicks on, it is not meant to be this window. It comes back only if the
-     * shell says no, because a message behind a minimised window is no message.
+     * Start everything switched on, or stop everything. The window stays: Start
+     * sends the macros at the screen, and the editor is where you watch them
+     * go — or gets out of their way, if Setup says so, as for a pick.
      */
-    private _runMacroNow(macroId: string, action: 'run' | 'pause' | 'stop'): void {
+    private _runAll(action: 'run' | 'stop'): void {
         this._save();   // the shell runs what is in the document, not what is on screen
-        if (action === 'run') {
+        if (action === 'run' && this._hideWhilePicking()) {
             this._window?.minimize();
         }
-        this._askShell('run-macro', { macroId, action }, {
+        this._askShell('run-macro', { macroId: '', action }, {
             onResult: answer => {
                 if (!answer.ok) {
                     this._window?.present();
@@ -3662,7 +3614,12 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
         });
     }
 
-    /** Whether the window gets out of the way for a pick — a choice in Setup. */
+    /**
+     * Whether the window gets out of the way while you work on the screen — a
+     * pick, a capture, a recording, a run — a choice in Setup, off unless set.
+     * Left on screen, what is done in it is not recorded: the shell skips input
+     * aimed at a settings window.
+     */
     private _hideWhilePicking(): boolean {
         return this._settings.get_boolean('hide-while-picking');
     }
@@ -3921,11 +3878,12 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
     }
 
     private _addInputGroups(page: Adw.PreferencesPage): void {
-        const picking = new Adw.PreferencesGroup({ title: _('Picking') });
+        const picking = new Adw.PreferencesGroup({ title: _('Window') });
         const hide = new Adw.SwitchRow({
-            title: _('Hide this window while picking'),
-            subtitle: _('Out of the way while you click or drag on the screen with ⌖. ' +
-                'Off, it stays — move it aside if it covers what you want to pick'),
+            title: _('Hide this window while working on the screen'),
+            subtitle: _('When you pick with ⌖ — a click or an area — capture or record steps, Start, or run one step. ' +
+                'Off, it stays where it is: move it aside if it covers what you want, and what you do in it ' +
+                'is not recorded'),
         });
         this._settings.bind('hide-while-picking', hide, 'active', Gio.SettingsBindFlags.DEFAULT);
         picking.add(hide);

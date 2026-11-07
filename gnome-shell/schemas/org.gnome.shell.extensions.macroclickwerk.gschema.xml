@@ -249,8 +249,8 @@
         <!-- Editor -->
         <key name="hide-while-picking" type="b">
             <default>false</default>
-            <summary>Hide the settings window while picking</summary>
-            <description>Minimize the settings window while a place, an area or a colour is picked on the screen with the crosshair</description>
+            <summary>Hide the settings window while working on the screen</summary>
+            <description>Minimize the settings window while a place, an area or a colour is picked with the crosshair, while steps are captured or recorded, and when macros are started or one step is run</description>
         </key>
 
         <!-- Recording -->

@@ -76,6 +76,40 @@ check('click records the button', steps[0].button === 'left');
           dragged[0].x === 100 && dragged[0].y === 200, JSON.stringify(dragged[0]));
 }
 
+// --- the settings window left on screen -------------------------------------
+
+// What is done in the editor while it records — clicking Stop there, typing a
+// name — is not part of the macro. The shell says where input is going; here
+// the editor covers x < 50, and has the keyboard while `typing` is set.
+{
+    const daemon = { eventPath: '/dev/null', setRecording: async () => {} };
+    let typing = false;
+    const recorder = new Recorder(daemon, { ...BASE_CONFIG }, {
+        aimedAtSettings: keys => keys ? typing : pointer[0] < 50,
+    });
+    recorder._mode = 'macro';
+    pointer = [300, 300];
+    recorder._onEvent(ev(1000, EV_KEY, BTN_LEFT, 1));
+    recorder._onEvent(ev(1050, EV_KEY, BTN_LEFT, 0));      // on the game: kept
+    pointer = [10, 10];
+    recorder._onEvent(ev(1100, EV_KEY, BTN_LEFT, 1));      // on the editor
+    pointer = [300, 300];
+    recorder._onEvent(ev(1150, EV_KEY, BTN_LEFT, 0));      // released elsewhere: still the editor's
+    typing = true;
+    recorder._onEvent(ev(1200, EV_KEY, KEY_A, 1));
+    typing = false;
+    recorder._onEvent(ev(1250, EV_KEY, KEY_A, 0));
+    recorder._onEvent(ev(1300, EV_KEY, KEY_B, 1));
+    recorder._onEvent(ev(1350, EV_KEY, KEY_B, 0));         // in the game again: kept
+    const kept = await recorder.stop();
+    const clicks = kept.filter(step => step.kind === 'click');
+    const keys = kept.filter(step => step.kind === 'key');
+    check('a click on the settings window is not recorded', clicks.length === 1 && clicks[0].x === 300,
+          JSON.stringify(kept));
+    check('…nor a key typed into it, release and all', keys.length === 1 && keys[0].code === 'KEY_B',
+          JSON.stringify(keys));
+}
+
 pointer = [10, 20];
 steps = await record([
     ev(1000, EV_KEY, BTN_RIGHT, 1),

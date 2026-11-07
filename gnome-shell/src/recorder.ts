@@ -32,6 +32,12 @@ export interface RecorderCallbacks {
     onError?: (error: Error) => void;
     /** Fired whenever the recorder starts or stops watching input, either kind. */
     onBusyChanged?: (busy: boolean) => void;
+    /**
+     * Whether input is going to the settings window rather than to what is
+     * being recorded: the pointer's, or with `keys`, the keyboard's. What
+     * happens there is not recorded — clicking Stop in the editor included.
+     */
+    aimedAtSettings?: (keys: boolean) => boolean;
 }
 
 interface PendingKey {
@@ -245,6 +251,7 @@ export class Recorder {
     // --- event handling ----------------------------------------------------
 
     private _reset(): void {
+        this._swallowed.clear();
         this._steps = [];
         this._moved = false;
         this._lastEndpoint = null;
@@ -254,6 +261,33 @@ export class Recorder {
         this._pendingKeys.clear();
         this._pendingClick = null;
         this._motionPending = false;
+    }
+
+    /**
+     * A press aimed at the settings window — and the release of one that was —
+     * is none of the recording's business. Decided on the press, so a release
+     * outside the window after a press in it is skipped as well.
+     */
+    private _swallowed = new Set<number>();
+
+    private _aimedElsewhere(event: StreamedEvent): boolean {
+        if (event.type !== EV_KEY || event.value === 2) {
+            return false;
+        }
+        if (event.value === 0) {
+            return this._swallowed.delete(event.code);
+        }
+        const keys = buttonFromCode(event.code) === null;
+        if (this._callbacks.aimedAtSettings?.(keys)) {
+            this._swallowed.add(event.code);
+            return true;
+        }
+        return false;
+    }
+
+    /** A pointer that came to rest over the settings window is not a move. */
+    private _restsOnSettings(): boolean {
+        return this._callbacks.aimedAtSettings?.(false) ?? false;
     }
 
     private _emit(step: Step): void {
@@ -268,6 +302,9 @@ export class Recorder {
             return;
         }
         if (this._mode === 'idle') {
+            return;
+        }
+        if (this._aimedElsewhere(event)) {
             return;
         }
         if (this._mode === 'single') {
@@ -364,6 +401,9 @@ export class Recorder {
             return;
         }
 
+        if (this._restsOnSettings()) {
+            return;
+        }
         const step = this._pointerStep();
         if (this._isAtEndpoint(step.x!, step.y!)) {
             return;   // the pointer is already where the macro left it
@@ -461,6 +501,10 @@ export class Recorder {
             this._settleId = 0;
             if (this._pendingClick) {
                 return GLib.SOURCE_REMOVE; // mid-drag, wait for the release
+            }
+            if (this._moved && this._restsOnSettings()) {
+                this._moved = false;
+                return GLib.SOURCE_REMOVE; // not a place to capture; keep watching
             }
             this._settleSingle(this._moved ? this._pointerStep() : null);
             return GLib.SOURCE_REMOVE;

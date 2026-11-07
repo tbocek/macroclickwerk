@@ -58,7 +58,7 @@ you always see which green you mean.
 A **Start** step starts another macro — or restarts it, if it is already going
 — from the top or from any step you pick. Here a watcher notices the round is
 over, clicks **Restart Match**, and hands over to Auto-ready from the top. A
-**Stop** step ends one. Switch several macros on and **Run** starts them
+**Stop** step ends one. Switch several macros on and **▶ Start** runs them
 together, taking turns: one acts until it reaches a Wait or comes round a
 Repeat, and the other gets its go then.
 
@@ -385,8 +385,10 @@ in the Settings window.
 
 ### Switched on, and running several at once
 
-Each macro has a switch next to its name in the editor, and **Run** starts every
-macro that is switched on — all of them, at the same time. They are independent:
+Each macro has a switch next to its name in the editor, and **▶ Start**, at the
+top of the Macros page, starts every macro that is switched on — all of them, at
+the same time; **■ Stop** beside it ends them all. There is no start or stop per
+macro: which macros run is their switch. They are independent:
 each keeps its own place in its own steps, and one finishing or failing does not
 touch the others. What they share is the machine, so they take turns at it.
 
@@ -416,13 +418,13 @@ click at a fixed position holds the pointer for the whole move *and* the click
 at the end of it, so no other macro can land a nudge in the middle and leave it
 clicking somewhere else.
 
-Beside the switch is a **▶** that runs that one macro, on or off, right now —
-and turns into **⏸** while it runs, which is also how the editor shows you which
-macros are going without your having to look at the panel. The **■** next to it
-stops the macro and puts the selection back on its first step.
+A running macro's line is marked with a bar on its left, folded or not, so the
+editor shows which macros are going without your having to look at the panel.
+Start again while some are running and it starts the ones that are on and have
+finished since; the running ones carry on.
 
 A macro that is switched off is still yours to edit, record into and step
-through; it just does not join in when you press Run.
+through; it just does not join in when you press Start.
 
 The macro is the only thing there is a switch for. Steps have none: a step that
 is in a macro runs when that macro runs. Something you want out of the way for
@@ -450,12 +452,8 @@ switched on, and halts running ones. With one macro running, halting writes down
 the step it was on, so the switch reads **Continue** and the next press picks up
 there rather than at the top. Several at once are in several places and there is
 only one mark, so rather than be wrong about which, the next press starts them
-all from the top. **Stop** in the popup, and the emergency shortcut, throw the
-place away too, and so does the ■ beside a macro's name in the editor. That one
-stands next to the ▶ whether or not anything is running, because the half of it
-that puts the selection back on the first step is worth pressing on its own:
-it is how you say "start from the beginning again" to a macro you last ran
-halfway through.
+all from the top. **Stop** in the popup and in the editor, and the emergency
+shortcut, throw the place away too.
 
 You can also choose the step yourself: select it. The selected row is the one
 mark the editor has — a recording lands there, and a run starts there — so
@@ -509,22 +507,18 @@ offers every kind of step and adds it there, at the end of that list — the row
 is the last one because that is where what it adds appears. A new Repeat or If
 starts open, so the row for adding into it is right there. **● Record** offers
 two ways in. **One step** captures a single action, which is the quickest way to
-fill in coordinates: the window gets out of the way, and the next click you make
-becomes a Mouse step at that position; move the pointer and hold still for
-about a second instead and you get a Move step. **Multiple steps** starts a
-whole recording landing at that same row — the window stays out of the way
-until you stop (`Ctrl+Shift+R`, the panel menu, or picking **Multiple steps**
-again). `Ctrl+Shift+M` captures one step without opening Settings, into
+fill in coordinates: the next click you make outside the editor becomes a
+Mouse step at that position; move the pointer and hold still for about a second
+instead and you get a Move step. **Multiple steps** starts a whole recording
+landing at that same row, until you stop (`Ctrl+Shift+R`, the panel menu, or
+picking **Multiple steps** again). `Ctrl+Shift+M` captures one step without opening Settings, into
 whichever row is selected.
 
-**Right-click any step** for **Run from here**: the macro starts at that step
-and carries on from it, which is how you try the second half of something
-without sitting through the first. Running from here moves the selection here
-too, so the mark, the highlight and where a pause would continue from all
-agree. A step that is one action — Mouse, Move, Key, Text, Scroll, Wait — also
-offers **Run this step only**: the window drops out of the way, the step runs on
-the real screen, and the window comes back. It is the quickest way to check that
-a click really lands where you meant it to.
+**Right-click a step** that is one action — Mouse, Move, Key, Text, Scroll,
+Wait — for **Run this step only**: the step runs on the real screen, and
+nothing else does. It is the quickest way to check that a click really lands
+where you meant it to. To try the second half of a macro, select the step it
+should begin at and press **Start**.
 
 Steps move by dragging the grip on their left. Drop on the top half of a row to
 put the step before it, the bottom half to put it after; drop on a Repeat or
@@ -543,7 +537,10 @@ pointing: the screen dims, and where you click lands in the field — which is h
 without recording the step again. Escape leaves the field as it was, and what
 was picked is flashed back at you. The window stays where it is while you pick
 — move it aside if it covers the spot — unless **Hide this window while
-picking** is on, under Setup → Picking. **👁 Show** flashes a red X (or an outline)
+working on the screen** is on, under Setup → Window. The same switch decides for
+capturing and recording steps, for Start, and for running one step: off, the
+default, the window stays, and whatever you do in it is left out of a
+recording. **👁 Show** flashes a red X (or an outline)
 at that spot on the real screen for a couple of seconds, so you can check a
 number without running anything. An area is picked by dragging one out on the
 same overlay, described with the condition it belongs to below.

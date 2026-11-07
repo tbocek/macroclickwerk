@@ -70,6 +70,12 @@ interface CaptureTarget {
     listKey?: string | null;
 }
 
+/** Every extension's settings window is a window of this application. */
+function isSettingsWindow(window: Meta.Window): boolean {
+    return window.get_wm_class() === 'org.gnome.Shell.Extensions'
+        || window.get_gtk_application_id() === 'org.gnome.Shell.Extensions';
+}
+
 export default class MacroclickwerkExtension extends Extension {
     private _settings?: Gio.Settings;
     private _store?: MacroStore;
@@ -147,6 +153,7 @@ export default class MacroclickwerkExtension extends Extension {
                 Main.notify('Macroclickwerk', `Recording stopped: ${error.message}`);
             },
             onBusyChanged: () => this._updateIcon(),
+            aimedAtSettings: keys => keys ? this._settingsWindowFocused() : this._settingsWindowUnderPointer(),
         });
 
         this._triggers = new TriggerEngine(this._daemon, config.eventSocket, {
@@ -621,6 +628,29 @@ export default class MacroclickwerkExtension extends Extension {
     }
 
     /**
+     * Start every macro that is switched on and not already going — each from
+     * the editor's selection if that is in it, from the top if not. Unlike
+     * `_runEnabled`, never a pause: a second press starts whatever has
+     * finished since, and leaves what is running alone.
+     */
+    private _startEnabled(): object {
+        const macros = this._store?.enabledMacros ?? [];
+        if (macros.length === 0) {
+            return {
+                ok: false,
+                message: this._store?.macros.length ? 'No macro is switched on' : 'No macros yet',
+            };
+        }
+        const started = macros.filter(macro => this._runMacro(macro));
+        this._popup?.refresh();
+        return {
+            ok: true,
+            message: started.length > 0 ? `Running ${started.map(macro => `“${macro.name}”`).join(', ')}`
+                : 'Everything switched on is already running',
+        };
+    }
+
+    /**
      * A `start` or `stop` step reaching into another macro. Returns a reason
      * when it could not, which the runner turns into a failed step.
      *
@@ -674,6 +704,33 @@ export default class MacroclickwerkExtension extends Extension {
         }
         void runner.run(macro, at || this._resumeStepFor(macro));
         return true;
+    }
+
+    /**
+     * Whether input is going to a settings window — the editor, left on screen
+     * while recording. What is done there is editing, not part of the macro.
+     */
+    private _settingsWindowUnderPointer(): boolean {
+        const [x, y] = global.get_pointer();
+        // Topmost first: a window over the editor at that spot is what the
+        // click went to.
+        const actors = global.get_window_actors();
+        for (let i = actors.length - 1; i >= 0; i--) {
+            const window = actors[i].get_meta_window();
+            if (!window || window.minimized || !actors[i].visible) {
+                continue;
+            }
+            const frame = window.get_frame_rect();
+            if (x >= frame.x && x < frame.x + frame.width && y >= frame.y && y < frame.y + frame.height) {
+                return isSettingsWindow(window);
+            }
+        }
+        return false;
+    }
+
+    private _settingsWindowFocused(): boolean {
+        const window = global.display.get_focus_window();
+        return window !== null && isSettingsWindow(window);
     }
 
     /** Halt everything, remembering where to continue from where that is one place. */
@@ -931,7 +988,15 @@ export default class MacroclickwerkExtension extends Extension {
      * the switch pauses and the Stop item below it does not.
      */
     private _runOneMacro(request: { macroId?: string; action?: string; at?: string }): object {
-        const macro = request.macroId ? this._store?.getMacro(request.macroId) : null;
+        // No macro named: the editor's Start and Stop, for everything.
+        if (!request.macroId) {
+            if (request.action === 'stop') {
+                this._stopAll();
+                return { ok: true, message: 'Stopped' };
+            }
+            return this._startEnabled();
+        }
+        const macro = this._store?.getMacro(request.macroId);
         if (!macro) {
             return { ok: false, message: 'that macro is no longer there' };
         }
