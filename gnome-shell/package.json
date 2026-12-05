@@ -16,7 +16,7 @@
   "homepage": "https://github.com/tbocek/macroclickwerk",
   "sideEffects": false,
   "scripts": {
-    "build": "mkdir -p dist && glib-compile-schemas schemas && npx tsc && cp -r schemas dist/ && cp stylesheet.css metadata.json dist/",
+    "build": "mkdir -p dist && glib-compile-schemas schemas && tsc && cp -r schemas dist/ && cp stylesheet.css metadata.json dist/",
     "dev": "nodemon --exec 'sh -c \"pnpm run build\"' --ext ts,json,js --ignore dist/",
     "dist": "pnpm run build && cd dist && zip ../macroclickwerk.zip -9r .",
     "install": "./run.sh -i",
