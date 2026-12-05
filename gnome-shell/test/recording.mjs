@@ -35,12 +35,12 @@ let seq = 0;
 const ev = (ms, type, code, value) => ({ seq: ++seq, t: ms * 1000, dev: 0, type, code, value });
 
 /** Feed a script of events through a recorder and return the steps it made. */
-async function record(events, overrides = {}, ignored = [], resumeFrom = null) {
+async function record(events, overrides = {}, ignored = [], macroEndpoint = null) {
     const daemon = { eventPath: '/dev/null', setRecording: async () => {} };
     const recorder = new Recorder(daemon, { ...BASE_CONFIG, ...overrides }, {});
     recorder.setIgnoredCodes(ignored);
     recorder._mode = 'macro';
-    recorder._lastEndpoint = resumeFrom;
+    recorder._lastEndpoint = macroEndpoint;
     for (const event of events) {
         recorder._onEvent(event);
     }

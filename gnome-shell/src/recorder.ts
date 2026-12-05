@@ -147,17 +147,17 @@ export class Recorder {
     }
 
     /**
-     * `resumeFrom` is where the macro being recorded into already leaves the
+     * `macroEndpoint` is where the macro being recorded into already leaves the
      * pointer. Movement that merely returns there is not recorded again: between
      * two sessions the mouse gets used for other things, and that travel is not
      * part of the macro. Positions stay absolute and truthful either way.
      */
-    async start(resumeFrom: { x: number; y: number } | null = null): Promise<void> {
+    async start(macroEndpoint: { x: number; y: number } | null = null): Promise<void> {
         if (this.busy) {
             return;
         }
         await this._beginSession('macro');
-        this._lastEndpoint = resumeFrom;
+        this._lastEndpoint = macroEndpoint;
         this._callbacks.onStatus?.('Recording — press the shortcut again to stop');
     }
 

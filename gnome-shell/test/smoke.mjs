@@ -3,7 +3,6 @@ import {
     removeStep, walk, findStep, newMacro,
     newCondition,
     resolveRecordTarget,
-    resolveRunStart,
     macroEnabled,
     changedDefinitions,
     parseNumbers, reachesEnd, lastPointerEndpoint,
@@ -85,20 +84,6 @@ check('walk visits nested', counted >= 3, String(counted));
     check('so does a target from an older version',
           resolveRecordTarget(m.body, `${loop.id}:body`).where === '');
 
-    // The same selection says where a run starts, so that there is one mark
-    // for "here" rather than a second button meaning almost the same thing.
-    check('a selected step is where the next run starts',
-          resolveRunStart(m.body, `after:${first.id}`) === first.id);
-    check('a step inside a body counts too',
-          resolveRunStart(m.body, `after:${inside.id}`) === inside.id);
-    check('a selected body starts at the top',
-          resolveRunStart(m.body, `in:${loop.id}:body`) === '');
-    check('so does no selection at all',
-          resolveRunStart(m.body, '') === '');
-    check('and so does a step that has been deleted since',
-          resolveRunStart(m.body, 'after:gone') === '');
-    check('a step in another macro leaves this one starting at the top',
-          resolveRunStart(newMacro('other').body, `after:${first.id}`) === '');
     check('the end of a macro is a target like any other',
           resolveRecordTarget(m.body, `end:${m.id}`).at === m.body.length);
 }

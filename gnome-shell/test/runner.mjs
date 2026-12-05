@@ -1,4 +1,4 @@
-// Resume tests. The runner normally drives the daemon and asks the condition
+// Runner tests. The runner normally drives the daemon and asks the condition
 // evaluator real questions; both are stubbed here so the only thing under test
 // is which steps a run visits, and in what order.
 
@@ -58,7 +58,7 @@ const NAMES = new Map();
  * Run the macro and return the names of the steps it entered, in order. Loops
  * and ifs appear too — they are steps the runner enters like any other.
  */
-async function trace(macro, resumeAt = '', onStep = null) {
+async function trace(macro, startAt = '', onStep = null) {
     const seen = [];
     const runner = new MacroRunner(daemon, evaluator, {
         onStepsChanged: path => {
@@ -70,7 +70,7 @@ async function trace(macro, resumeAt = '', onStep = null) {
             onStep?.(runner, id);
         },
     });
-    await runner.run(macro, resumeAt);
+    await runner.run(macro, startAt);
     return { seen: seen.join(' '), runner };
 }
 
@@ -80,9 +80,9 @@ const flat = newMacro('flat');
 const [f1, f2, f3] = [named('key', 'f1'), named('key', 'f2'), named('key', 'f3')];
 flat.body.push(f1, f2, f3);
 
-check('no resume point runs everything', (await trace(flat)).seen === 'f1 f2 f3');
-check('resuming skips what came before', (await trace(flat, f2.id)).seen === 'f2 f3');
-check('resuming at the last step runs only it', (await trace(flat, f3.id)).seen === 'f3');
+check('no start step runs everything', (await trace(flat)).seen === 'f1 f2 f3');
+check('starting at a step skips what came before', (await trace(flat, f2.id)).seen === 'f2 f3');
+check('starting at the last step runs only it', (await trace(flat, f3.id)).seen === 'f3');
 check('an id from a deleted step starts at the top',
       (await trace(flat, 'gone')).seen === 'f1 f2 f3');
 
@@ -100,9 +100,9 @@ check('a loop runs its body every time',
       (await trace(looped)).seen === 'loop l1 l2 l3 l1 l2 l3 after');
 // The point of consuming the chain on the way down: only the iteration you
 // stopped in starts part-way, the next one is a whole pass.
-check('resuming into a loop only shortens the first pass',
+check('starting inside a loop only shortens the first pass',
       (await trace(looped, l2.id)).seen === 'loop l2 l3 l1 l2 l3 after');
-check('resuming at the loop itself runs the whole loop',
+check('starting at the loop itself runs the whole loop',
       (await trace(looped, loop.id)).seen === 'loop l1 l2 l3 l1 l2 l3 after');
 
 // --- inside a branch -------------------------------------------------------
@@ -121,29 +121,18 @@ check('a true condition takes then', (await trace(branched)).seen === 'if t1 t2 
 check('the condition was asked', evaluated === 1, String(evaluated));
 
 // Asking again could send the run down the other branch, which would skip the
-// step you picked — so a resume into a branch does not ask.
+// step you picked — so a start inside a branch does not ask.
 evaluated = 0;
-check('resuming into else ignores a true condition',
+check('starting inside else ignores a true condition',
       (await trace(branched, e2.id)).seen === 'if e2 tail');
 check('the condition was not asked', evaluated === 0, String(evaluated));
 
 evaluated = 0;
-check('resuming into then works the same way',
+check('starting inside then works the same way',
       (await trace(branched, t2.id)).seen === 'if t2 tail');
 check('still not asked', evaluated === 0, String(evaluated));
 
-// --- what the shell reads off the runner -----------------------------------
-
-// Pausing writes down runner.currentStepId, so it has to be the step that is
-// running at the moment it is read.
-let at = '';
-await trace(looped, '', (runner, id) => {
-    if (NAMES.get(id) === 'l2' && !at) {
-        at = runner.currentStepId;
-        runner.stop();
-    }
-});
-check('currentStepId is the innermost step', at === l2.id, at);
+// --- a failing run ---------------------------------------------------------
 
 const broken = newMacro('broken');
 const bad = named('key', 'bad');
@@ -155,10 +144,8 @@ broken.body.push(badLoop);
 print('--- the JS ERROR below is this test working: the run is meant to fail ---');
 const failed = await trace(broken);
 check('a failing run stops at the step that threw', failed.seen === 'badLoop ok bad', failed.seen);
-check('and reports it as the place to continue from',
-      failed.runner.failedStepId === bad.id, failed.runner.failedStepId);
 
-// --- the path the resume walks ---------------------------------------------
+// --- the path a start walks -------------------------------------------------
 
 check('pathToStep finds a top-level step',
       pathToStep(looped.body, after.id).join('/') === after.id);
@@ -287,7 +274,7 @@ check('pathToStep of a missing step is empty', pathToStep(flat.body, 'gone').len
     trace.length = 0;
     let overMenu = false;
     const held = cbTurn => new MacroRunner(shared, evaluator, {
-        shouldPause: () => overMenu,
+        shouldHold: () => overMenu,
         onStepsChanged: path => {
             const label = path.length > 0 ? NAMES.get(path[path.length - 1].id) : undefined;
             if (label) trace.push(label);
@@ -815,30 +802,6 @@ check('pathToStep of a missing step is empty', pathToStep(flat.body, 'gone').len
     const down = played.filter(e => e.code === shift && e.value === 1).length;
     const up = played.filter(e => e.code === shift && e.value === 0).length;
     check('a run stopped mid-hold lets go of the key it pressed', down === 1 && up === 1, JSON.stringify(played));
-}
-
-// --- holding over the menu still knows where it is ---------------------------
-
-// With the pointer over the panel menu a run holds in front of its next step,
-// and pausing from the panel always happens there. The place to continue from
-// is that next step, not nothing. The hold begins once the first step has
-// played, which puts it exactly between the two.
-{
-    let played = false;
-    const playing = { play: async () => { played = true; return { aborted: false }; }, stop: async () => {} };
-    const first = newStep('key');
-    const second = newStep('wait');
-    const m = newMacro('held');
-    m.body.push(first, second);
-    const runner = new MacroRunner(playing, evaluator, { shouldPause: () => played });
-    const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => { resolve(); return GLib.SOURCE_REMOVE; }));
-    const done = runner.run(m);
-    await sleep(150);
-    check('holding between steps names the next one', runner.currentStepId === second.id,
-          runner.currentStepId === first.id ? 'the first' : runner.currentStepId);
-    runner.stop();
-    await done;
-    check('and a stopped run names nothing', runner.currentStepId === '', runner.currentStepId);
 }
 
 // --- a step waits after itself, so the game registers it ----------------------

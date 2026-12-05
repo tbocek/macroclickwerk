@@ -1,5 +1,5 @@
 // Input triggers: a button (or key) the daemon consumes, and what it does in
-// its place — start, pause or stop a macro, start or stop recording, capture a
+// its place — start or stop a macro, start or stop recording, capture a
 // step, or stop everything: what a keyboard shortcut does, from a button the
 // whole of which is taken over, and which works whether or not a macro is
 // running. Making a button press something else is an On Event step in a macro,
@@ -21,12 +21,12 @@ import type { EventEdge } from './model.js';
 import { reportProblem } from './problems.js';
 
 /** What a trigger does to a macro, or to everything switched on. */
-export type MacroAction = 'run' | 'pause' | 'stop';
+export type MacroAction = 'run' | 'stop';
 
 /** What a trigger does that a keyboard shortcut also does, with no macro to name. */
 export type Command = 'record' | 'capture' | 'panic';
 
-const MACRO_ACTIONS: readonly string[] = ['run', 'pause', 'stop'];
+const MACRO_ACTIONS: readonly string[] = ['run', 'stop'];
 
 export interface Trigger {
     id: string;
@@ -37,7 +37,7 @@ export interface Trigger {
      * consumed and the source keeps working as itself.
      */
     action: 'none' | MacroAction | Command;
-    /** Macro for run/pause/stop. '' means every enabled macro. Unused by commands. */
+    /** Macro for run/stop. '' means every enabled macro. Unused by commands. */
     macro?: string;
 }
 
@@ -58,6 +58,11 @@ export function parseTriggers(json: string): Trigger[] {
         return parsed.filter((t): t is Trigger => {
             if (typeof t !== 'object' || t === null || typeof (t as Trigger).source !== 'string') {
                 return false;
+            }
+            // Pausing is gone — runs only start and stop — so a saved pause
+            // trigger becomes the stop it always amounted to.
+            if ((t as { action?: unknown }).action === 'pause') {
+                (t as Trigger).action = 'stop';
             }
             const action = (t as { action?: unknown }).action;
             if (typeof action !== 'string' || !TRIGGER_ACTIONS.includes(action)) {

@@ -36,7 +36,7 @@ check('nonsense resolves to nothing', sourceCode('BTN_NOPE') === null);
 
 // --- what arms -------------------------------------------------------------
 
-const pauser = { id: '1', source: 'BTN_SIDE', action: 'pause', macro: '' };
+const stopper = { id: '1', source: 'BTN_SIDE', action: 'stop', macro: '' };
 const bare = { id: '2', source: 'BTN_EXTRA', action: 'none' };
 const runner = { id: '3', source: 'KEY_F13', action: 'run', macro: 'm1' };
 const nowhere = { id: '4', source: 'BTN_NOPE', action: 'run', macro: 'm1' };
@@ -44,9 +44,9 @@ const nowhere = { id: '4', source: 'BTN_NOPE', action: 'run', macro: 'm1' };
 // The point of 'none': a trigger with nothing to do leaves its button alone.
 check('a trigger with no action stays inert', !isArmed(bare));
 check('a trigger on a name that is no button stays inert', !isArmed(nowhere));
-check('a macro trigger arms', isArmed(runner) && isArmed(pauser));
+check('a macro trigger arms', isArmed(runner) && isArmed(stopper));
 
-const byCode = armedByCode([pauser, bare, runner, nowhere]);
+const byCode = armedByCode([stopper, bare, runner, nowhere]);
 check('only the armed ones are consumed', byCode.size === 2,
       `${byCode.size}: ${[...byCode.keys()].join(',')}`);
 check('the inert ones claim no code',
@@ -59,8 +59,8 @@ check('the inert ones claim no code',
     dispatch(byCode, trig(BUTTON_CODES.side, 1), actions);
     dispatch(byCode, trig(BUTTON_CODES.side, 2), actions);
     dispatch(byCode, trig(BUTTON_CODES.side, 0), actions);
-    check('a button pauses once, on the press — not on autorepeat or release',
-          actions.done.join(' | ') === 'pause (all)', actions.done.join(' | '));
+    check('a button stops once, on the press — not on autorepeat or release',
+          actions.done.join(' | ') === 'stop (all)', actions.done.join(' | '));
 }
 
 {
@@ -279,6 +279,12 @@ check('the inert ones claim no code',
     ]));
     check('a trigger that pressed a key is dropped, the rest kept',
           kept.map(t => t.id).join() === 'r', kept.map(t => t.id).join());
+}
+
+// Pausing is gone; a saved pause trigger stops instead.
+{
+    const kept = parseTriggers(JSON.stringify([{ id: 'p', source: 'BTN_SIDE', action: 'pause', macro: '' }]));
+    check('a saved pause trigger becomes a stop', kept.length === 1 && kept[0].action === 'stop');
 }
 
 // Gamepads are not supported, so their button names name nothing — a trigger

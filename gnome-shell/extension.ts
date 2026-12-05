@@ -22,7 +22,7 @@ import { starterMacro } from './src/starter.js';
 import { LIVE_PATH, LIVE_XML } from './src/live.js';
 import {
     childLists, collectionName, describeStep, findStep, lastPointerEndpoint, reachesEnd,
-    macroLive, resolveRecordTarget, resolveRunStart, type LlmCondition, type Macro, type RecordTarget, type Region, type Step,
+    macroLive, resolveRecordTarget, type LlmCondition, type Macro, type RecordTarget, type Region, type Step,
 } from './src/model.js';
 import { clearProblems, onProblemsChanged, problemCount, reportProblem } from './src/problems.js';
 import { TriggerEngine, parseTriggers } from './src/triggers.js';
@@ -166,11 +166,9 @@ export default class MacroclickwerkExtension extends Extension {
                     return;
                 }
                 // No macro named: the trigger drives everything that is
-                // switched on — a physical run/pause toggle or stop-all button.
+                // switched on — a physical start/stop toggle or stop-all button.
                 if (action === 'run') {
                     this._runEnabled();
-                } else if (action === 'pause') {
-                    this._pauseAll();
                 } else {
                     this._stopAll();
                 }
@@ -289,14 +287,13 @@ export default class MacroclickwerkExtension extends Extension {
         this._popup = new MacroPopup({
             store: this._store!,
             runningMacroIds: () => this._runningMacros().map(([id]) => id),
-            isPaused: () => this._runningMacros().some(([, runner]) => runner.paused),
+            isHolding: () => this._runningMacros().some(([, runner]) => runner.holding),
             isRecording: () => this._recorder?.recording ?? false,
-            resumeStep: () => this._settings?.get_string('record-into') ?? '',
             onEnabledChanged: enabled => {
                 if (enabled) {
                     this._runEnabled();
                 } else {
-                    this._pauseAll();
+                    this._stopAll();
                 }
             },
             onStop: () => this._stopAll(),
@@ -472,7 +469,7 @@ export default class MacroclickwerkExtension extends Extension {
                 onStatus: text => current() && this._onStatus(text),
                 onRunningChanged: () => current() && this._onRunningChanged(),
                 onStepsChanged: path => current() && this._onStepsChanged(macroId, path),
-                shouldPause: () => this._isPointerOverMenu(),
+                shouldHold: () => this._isPointerOverMenu(),
                 onFinished: (reason, error) => current() && this._onFinished(macroId, reason, error),
                 onMacroControl: (action, target, at) => current()
                     ? this._macroControl(action, target, at ?? '') : 'the extension was turned off',
@@ -485,23 +482,6 @@ export default class MacroclickwerkExtension extends Extension {
 
     private _onFinished(macroId: string, reason: FinishReason, error?: Error): void {
         const macro = this._store?.getMacro(macroId);
-        if (reason === 'done' && macro) {
-            // Ran to the end, so there is nothing left to continue from. Only
-            // our own mark: a selection in another macro is where someone is
-            // working, and finishing over here must not move it.
-            if (resolveRunStart(macro.body, this._settings?.get_string('record-into') ?? '')) {
-                this._select(macroId, `end:${macroId}`);
-            }
-        } else if (reason === 'error') {
-            // Select the step that threw: you fix it, then press the shortcut
-            // again rather than replaying everything before it.
-            const failed = this._runners.get(macroId)?.failedStepId;
-            if (failed) {
-                this._select(macroId, `after:${failed}`);
-            }
-        }
-        // 'stopped' leaves the key alone — pause has just written the step to
-        // it, and Stop has just cleared it.
 
         // A start step asked for a macro that was already running: it had to end
         // before it could begin again, and it has just ended. `_running` is
@@ -546,7 +526,6 @@ export default class MacroclickwerkExtension extends Extension {
         return [...this._runners].filter(([, runner]) => runner.running);
     }
 
-    /** Runners for macros that have since been deleted, gone with them. */
     /**
      * A run is a walk through the very step objects it started with, so an edit
      * made in the settings window cannot reach it: the runner is holding the old
@@ -589,6 +568,7 @@ export default class MacroclickwerkExtension extends Extension {
         this._publishRunningPaths();
     }
 
+    /** Runners for macros that have since been deleted, gone with them. */
     private _forgetDeletedRunners(): void {
         for (const [id, runner] of [...this._runners]) {
             if (!runner.running && !this._store?.getMacro(id)) {
@@ -598,44 +578,32 @@ export default class MacroclickwerkExtension extends Extension {
     }
 
     /**
-     * The one toggle behind both the shortcut and the popup switch: start every
-     * enabled macro, or pause them. They run together, taking turns — see `Turn`.
-     *
-     * Pausing is not a suspend — the runs end — but with a single macro it
-     * writes down the step it was on, so pressing the shortcut again picks up
-     * there instead of at the top. Stop is the separate action that throws that
-     * place away.
+     * The one toggle behind both the shortcut and the popup switch: stop
+     * everything if anything runs, start everything switched on otherwise.
      */
     private _runEnabled(): void {
-        const macros = this._store?.enabledMacros ?? [];
-        if (macros.length === 0) {
-            Main.notify('Macroclickwerk', this._store?.macros.length
-                ? 'No macro is switched on. Turn one on in Settings.'
-                : 'No macros yet. Add one in Settings.');
-            this._popup?.refresh();
-            return;
-        }
         if (this._runningMacros().length > 0) {
-            this._pauseAll();
+            this._stopAll();
             return;
         }
         this._indicator?.menu.close(true);
-        // We just closed it, so the pause check must not still think otherwise.
+        // We just closed it, so the hold check must not still think otherwise.
         this._menuOpen = false;
-        for (const macro of macros) {
-            this._runMacro(macro);
+        const result = this._startEnabled();
+        if (!result.ok) {
+            Main.notify('Macroclickwerk', `${result.message}. Add or switch one on in Settings.`);
         }
     }
 
     /**
-     * Start every macro that is switched on and not already going — each from
-     * the editor's selection if that is in it, from the top if not. Unlike
-     * `_runEnabled`, never a pause: a second press starts whatever has
-     * finished since, and leaves what is running alone.
+     * Start every macro that is switched on and not already going, each from
+     * the top. They run together, taking turns — see `Turn`. Never a stop: a
+     * second press starts whatever has finished since.
      */
-    private _startEnabled(): object {
+    private _startEnabled(): { ok: boolean; message: string } {
         const macros = this._store?.enabledMacros ?? [];
         if (macros.length === 0) {
+            this._popup?.refresh();
             return {
                 ok: false,
                 message: this._store?.macros.length ? 'No macro is switched on' : 'No macros yet',
@@ -689,20 +657,13 @@ export default class MacroclickwerkExtension extends Extension {
         return null;
     }
 
-    /** Start one macro, from the selected step when the selection is in it. */
-    /**
-     * `at` names the step to begin at, for a caller that has one in mind —
-     * the editor's "run from here". Naming it in the request beats leaving it
-     * to the mark: the mark is a second settings write, and a run that depends
-     * on two writes landing in order is a run that starts in the wrong place
-     * when they do not.
-     */
-    private _runMacro(macro: Macro, at?: string): boolean {
+    /** Start one macro from the top, unless it is already running. */
+    private _runMacro(macro: Macro): boolean {
         const runner = this._runnerFor(macro.id);
         if (!runner || runner.running) {
             return false;
         }
-        void runner.run(macro, at || this._resumeStepFor(macro));
+        void runner.run(macro);
         return true;
     }
 
@@ -733,85 +694,11 @@ export default class MacroclickwerkExtension extends Extension {
         return window !== null && isSettingsWindow(window);
     }
 
-    /** Halt everything, remembering where to continue from where that is one place. */
-    private _pauseAll(): void {
-        // Whatever a start step asked for, this press is more recent than it.
-        this._restarting.clear();
-        const running = this._runningMacros();
-        if (running.length === 1) {
-            // Read before stopping: the path is cleared when the run unwinds.
-            const id = running[0][1].currentStepId;
-            if (id) {
-                this._select(running[0][0], `after:${id}`);
-            }
-        }
-        // Several at once are in several places, and there is one mark. Rather
-        // than pick one of them to be wrong about, the next press starts them
-        // all from the top.
-        //
-        // Only the last one tells the daemon: that request is global — it aborts
-        // whatever is being injected and lets go of every held key — so doing it
-        // first would cut into a macro that is still running.
-        running.forEach(([, runner], index) => runner.stop(index === running.length - 1));
-        this._popup?.refresh();
-    }
-
-    /** Halt and forget where we were, so the next run starts at the top. */
+    /** Halt every run. */
     private _stopAll(): void {
         this._restarting.clear();
-        this._clearMark();
-        for (const [, runner] of this._runningMacros()) {
-            runner.stop();
-        }
+        this._stopRuns(this._runningMacros().map(([id]) => id));
         this._popup?.refresh();
-    }
-
-    /**
-     * Id of the step this macro's run starts at; '' means from the beginning. It
-     * is the row selected in the editor, which is also where a recording lands —
-     * one mark for "here", used by both. A selection in another macro leaves this
-     * one starting at the top, which is what `resolveRunStart` reports.
-     */
-    private _resumeStepFor(macro: Macro): string {
-        return resolveRunStart(macro.body, this._settings?.get_string('record-into') ?? '');
-    }
-
-    /**
-     * Move the editor's selection to a row of this macro. The two go together:
-     * the row says where in a macro, and the macro is what a recording is added
-     * to, so a mark pointing into one macro while another is the selected one
-     * would send the next recording somewhere the editor is not showing.
-     */
-    private _select(macroId: string, value: string): void {
-        if (!this._settings) {
-            return;
-        }
-        if (this._store && this._store.activeMacroId !== macroId) {
-            this._store.activeMacroId = macroId;
-        }
-        // Guarded because preferences repaints on every change of this key, and
-        // most writes here are the same value it already holds.
-        if (this._settings.get_string('record-into') !== value) {
-            this._settings.set_string('record-into', value);
-        }
-    }
-
-    /**
-     * Forget where a run was left off — anywhere, or with `macro`, only a place
-     * inside that macro: stopping one macro must not throw away the spot
-     * another was paused at.
-     */
-    private _clearMark(macro?: Macro): void {
-        const current = this._settings?.get_string('record-into') ?? '';
-        // A body picked for recording is not somewhere a run was left off, so
-        // there is nothing to forget and clearing it would move that choice.
-        if (!current.startsWith('after:')) {
-            return;
-        }
-        if (macro && !resolveRunStart(macro.body, current)) {
-            return;
-        }
-        this._settings?.set_string('record-into', '');
     }
 
     /**
@@ -978,17 +865,10 @@ export default class MacroclickwerkExtension extends Extension {
     }
 
     /**
-     * Start, pause or stop one macro, because a button beside it in the editor
-     * asked. The panel switch runs everything that is switched on; this is the
-     * one you are looking at, whether it is switched on or not.
-     *
-     * Pause and stop both end the run — neither suspends anything — and differ
-     * only in what they leave behind: pause writes down the step it got to,
-     * stop throws that place away. It is the same pair the panel offers, where
-     * the switch pauses and the Stop item below it does not.
+     * Start or stop one macro, for a trigger that names it — or, with no macro
+     * named, everything: the editor's Start and Stop.
      */
-    private _runOneMacro(request: { macroId?: string; action?: string; at?: string }): object {
-        // No macro named: the editor's Start and Stop, for everything.
+    private _runOneMacro(request: { macroId?: string; action?: string }): object {
         if (!request.macroId) {
             if (request.action === 'stop') {
                 this._stopAll();
@@ -1000,48 +880,20 @@ export default class MacroclickwerkExtension extends Extension {
         if (!macro) {
             return { ok: false, message: 'that macro is no longer there' };
         }
-        if (request.action !== 'stop' && request.action !== 'pause' && !macroLive(this._store!.document, macro)) {
+        if (request.action === 'stop') {
+            // A start step may have asked for this macro to begin again once
+            // it ends. This press is more recent than that, and says otherwise.
+            this._restarting.delete(macro.id);
+            this._stopRuns([macro.id]);
+            this._popup?.refresh();
+            return { ok: true, message: `Stopped “${macro.name}”` };
+        }
+        if (!macroLive(this._store!.document, macro)) {
             const message = `“${macro.name}” is in “${collectionName(macro.collection!)}”, which is switched off`;
             Main.notify('Macroclickwerk', message);
             return { ok: false, message };
         }
-        if (request.action === 'stop' || request.action === 'pause') {
-            const runner = this._runners.get(macro.id);
-            const paused = request.action === 'pause';
-            // A start step may have asked for this macro to begin again once
-            // it ends. This press is more recent than that, and says otherwise.
-            this._restarting.delete(macro.id);
-            if (paused) {
-                // Read before stopping: the path is cleared as the run unwinds.
-                // Writing it is the whole difference between the two buttons —
-                // ▶ starts at the editor's selection, so leaving the mark here
-                // is what makes the next press continue rather than restart.
-                const id = runner?.currentStepId;
-                if (id) {
-                    this._select(macro.id, `after:${id}`);
-                }
-            } else {
-                this._clearMark(macro);
-            }
-            if (runner) {
-                this._stopRuns([macro.id]);
-            } else {
-                // Nothing is running under that id, so whatever the published
-                // state says about it is out of date. Say so here, because the
-                // run loop that would normally publish it is not there to: an
-                // editor left showing Pause for a run that does not exist has
-                // no way back, every press being answered by a stop that stops
-                // nothing and republishes nothing.
-                this._runningPaths.delete(macro.id);
-                this._publishRunningPaths();
-            }
-            this._popup?.refresh();
-            return {
-                ok: true,
-                message: paused ? `Paused “${macro.name}”` : `Stopped “${macro.name}”`,
-            };
-        }
-        if (!this._runMacro(macro, request.at)) {
+        if (!this._runMacro(macro)) {
             return { ok: false, message: 'it is already running' };
         }
         return { ok: true, message: `Running “${macro.name}”` };
@@ -1203,8 +1055,6 @@ export default class MacroclickwerkExtension extends Extension {
                 break;
             case 'panic-stop':
                 this._recorder?.cancel();
-                // A full stop, not a pause: the emergency key should leave
-                // nothing armed to carry on from.
                 this._stopAll();
                 if (this._recorder?.recording) {
                     void this._recorder.stop();
@@ -1221,12 +1071,6 @@ export default class MacroclickwerkExtension extends Extension {
             this._popup?.refresh();
             return;
         }
-        if (key === 'record-into') {
-            // The selected row is also where the next run starts, and the popup
-            // says so — "Continue" rather than "Run".
-            this._popup?.refresh();
-            return;
-        }
         if (key === 'triggers') {
             this._triggers?.setTriggers(parseTriggers(this._settings?.get_string('triggers') ?? '[]'));
             return;
@@ -1234,8 +1078,8 @@ export default class MacroclickwerkExtension extends Extension {
         if (key === 'expanded-rows') {
             return; // the editor's own layout memory; nothing runs off it
         }
-        if (key === 'recording') {
-            return; // our own state; nothing to redo here
+        if (key === 'recording' || key === 'record-into') {
+            return; // recording state and where it lands; nothing to redo here
         }
         if (key === 'pick-region-request') {
             void this._answerRequest('pick-region', async () => {
@@ -1283,7 +1127,7 @@ export default class MacroclickwerkExtension extends Extension {
             return;
         }
         if (key === 'run-macro-request') {
-            void this._answerRequest<{ serial?: number; macroId?: string; action?: string; at?: string }>(
+            void this._answerRequest<{ serial?: number; macroId?: string; action?: string }>(
                 'run-macro', request => this._runOneMacro(request));
             return;
         }

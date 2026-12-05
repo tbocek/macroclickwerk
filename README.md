@@ -103,10 +103,10 @@ very sure. **Test** sends one small picture and says what came back.
 ![Settings → Shortcuts: the keyboard shortcuts, then F13 starts Auto-ready, the side button pauses everything, the extra button is an emergency stop](docs/shortcuts.png)
 
 **Settings → Shortcuts** is one list of what a key or button does. The keyboard
-shortcuts come first — `Ctrl+Shift+F6` starts or pauses everything switched on,
+shortcuts come first — `Ctrl+Shift+F6` starts or stops everything switched on,
 `Ctrl+Shift+F5` is the emergency stop — and work anywhere. With **+** you add a
 spare mouse button or key that is taken over completely, so the game never sees
-it: it can start, pause or stop a macro, or everything switched on, even when
+it: it can start or stop a macro, or everything switched on, even when
 none is running; start or stop recording; capture a step; or stop everything.
 Until you pick what it does, its button works as usual, and so does every
 button whenever Macroclickwerk is not running. To make a button press something
@@ -133,17 +133,17 @@ goes to the On Event, not to the shortcut list.
   **▶ Check now** asks the model about the real screen and marks the branch the
   If would take.
 - **Shortcuts for keys and spare buttons** — keyboard shortcuts, and mouse
-  buttons or keys taken over to start, pause or stop macros, record, capture or
+  buttons or keys taken over to start or stop macros, record, capture or
   stop everything, even when no macro is running.
-- **Pause and continue** — halting a run remembers the step it was on, and
-  clicking a row is what says where the next run starts.
+- **Start and stop** — a run always starts at the top of its macro, and a
+  stopped run is simply over.
 - **See what a check is looking at** — the checked area is outlined for a
   second every time it runs, around it rather than on it, and taken down
   before the screen is read again, so it is never part of what is measured.
 - **A panel popup that stays out of the way** — a switch, a stop, what is
   running, and a way into the settings.
 - **Emergency stop** that aborts mid-macro and releases every held key; a
-  stopped or paused macro also lets go of whatever it was holding down.
+  stopped macro also lets go of whatever it was holding down.
 - **Named points and areas** — give a spot or a rectangle on the screen a
   name, and everything aimed at it says the name instead of the numbers; other
   steps and checks pick it from a list, a click at an area goes to its middle,
@@ -369,7 +369,7 @@ the panel popup says why.
 | Shortcut | Action |
 |---|---|
 | `Ctrl+Shift+F5` | Emergency stop |
-| `Ctrl+Shift+F6` | Run the macros that are switched on / pause them / continue |
+| `Ctrl+Shift+F6` | Start the macros that are switched on / stop them |
 | `Ctrl+Shift+R` | Start / stop recording into the selected macro |
 | `Ctrl+Shift+M` | Capture one click or move, appended to the selected macro |
 
@@ -387,8 +387,8 @@ in the Settings window.
 
 Each macro has a switch next to its name in the editor, and **▶ Start**, at the
 top of the Macros page, starts every macro that is switched on — all of them, at
-the same time; **■ Stop** beside it ends them all. There is no start or stop per
-macro: which macros run is their switch. They are independent:
+the same time; **■ Stop** beside it ends them all. The editor has no start or
+stop per macro: which macros run is their switch. They are independent:
 each keeps its own place in its own steps, and one finishing or failing does not
 touch the others. What they share is the machine, so they take turns at it.
 
@@ -445,34 +445,17 @@ it falls back to the top. Delete the macro it names and the step says **Missing
 macro** in red until you pick another — running it fails with that message
 rather than quietly meaning something else.
 
-### Pause, continue, stop
+### Start and stop
 
-`Ctrl+Shift+F6` — and the switch in the popup — starts the macros that are
-switched on, and halts running ones. With one macro running, halting writes down
-the step it was on, so the switch reads **Continue** and the next press picks up
-there rather than at the top. Several at once are in several places and there is
-only one mark, so rather than be wrong about which, the next press starts them
-all from the top. **Stop** in the popup and in the editor, and the emergency
-shortcut, throw the place away too.
+A run always starts at the first step of its macro, and a stopped run is over —
+there is no pausing, and nothing is kept to carry on from. `Ctrl+Shift+F6` and
+the switch in the popup start the macros that are switched on, or stop them if
+any are running. **▶ Start** in the editor only starts: pressed again, it starts
+whatever has finished since and leaves the rest running. **Stop** in the popup
+and in the editor, and the emergency shortcut, stop everything. The one way to
+begin part-way through a macro is a Start step that names the step to begin at.
 
-You can also choose the step yourself: select it. The selected row is the one
-mark the editor has — a recording lands there, and a run starts there — so
-picking up in the middle of a macro is the same gesture as recording into the
-middle of one. There is one selection across the whole page, in whichever macro
-you last clicked; that macro is the one recordings go into, and the one that
-starts at the selected step. Only a step counts for running; selecting a body,
-or the end of a macro, starts at the top, and so do the other macros. A run that
-fails selects the step that failed, so you can fix it and press the shortcut
-again instead of replaying everything before it, and a run that reaches the end
-puts the selection back at the end of its own macro.
-
-The mark is taken at face value: continuing into the `then` or `else` of a
-condition runs that branch without asking the condition again, since asking
-could send the run down the other one and skip the very step you picked. A loop
-you continue into is only shortened for that one pass — the next time round it
-runs its whole body.
-
-Separately from all this, while a macro is running, opening the menu and putting
+While a macro is running, opening the menu and putting
 the pointer on it holds the run between steps — otherwise a macro clicking at
 fixed coordinates could click its own menu. It carries on as soon as you move
 off the menu or close it.
@@ -481,17 +464,16 @@ Build a macro by recording it (`Ctrl+Shift+R`), then open Settings to adjust it.
 Recorded steps go on the row you selected. Click any row in any macro and it is
 tinted blue to show it: a step, and the recording is dropped in right after it;
 the **+ Add step** row inside a Repeat, or a **Yes** or **No** header, and the
-recording goes at the end of that body. Having selected nothing, the first step
-of the macro is selected for you, which is where a run would start anyway; a
-macro with no steps yet has only its add row to select. Choose the body of a
-loop and a recording lands inside the loop instead of after it — which is what
+recording goes at the end of that body. With nothing selected, a recording
+goes at the end of the macro, and its add row is marked to say so. Choose the
+body of a loop and a recording lands inside the loop instead of after it — which is what
 you want in a macro that is one endless loop. Appending to the end of a macro
 that never gets there still tells you so; a body has no such trap.
 
 While a recording is running, the selected row turns a stronger red, so you can
 see where the next click will land without looking at the panel.
 
-Recording always resumes from wherever the macro already leaves the pointer.
+Recording always carries on from wherever the macro already leaves the pointer.
 Between two sessions the mouse gets used for other things, and moving it back to
 that spot is not a step worth keeping, so it is not recorded. Anywhere else is,
 at its true screen position — coordinates are never shifted.
@@ -517,8 +499,7 @@ whichever row is selected.
 **Right-click a step** that is one action — Mouse, Move, Key, Text, Scroll,
 Wait — for **Run this step only**: the step runs on the real screen, and
 nothing else does. It is the quickest way to check that a click really lands
-where you meant it to. To try the second half of a macro, select the step it
-should begin at and press **Start**.
+where you meant it to.
 
 Steps move by dragging the grip on their left. Drop on the top half of a row to
 put the step before it, the bottom half to put it after; drop on a Repeat or

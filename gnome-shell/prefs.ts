@@ -359,9 +359,8 @@ const EDITOR_CSS = `
 .macroclickwerk-running-icon { color: @accent_bg_color; }
 .macroclickwerk-running-parent-icon { color: alpha(@accent_bg_color, 0.7); }
 
-/* The selected row: where Run starts and where recorded steps land. The same
-   blue as the running step, quieter — one is where the run is now, the other
-   where the next one begins, and they are the same idea a beat apart. Red
+/* The selected row: where recorded steps land. The same blue as the running
+   step, quieter. Red
    instead while the recording is actually running and the next click goes in
    here. A row that opens gets the rail only — a fill would run down everything
    inside it and read as though all of that were selected too. */
@@ -504,12 +503,11 @@ const triggerSourceLabels = (): Record<string, string> => ({
     custom: _('A key…'),
 });
 
-const TRIGGER_ACTIONS = ['none', 'run', 'pause', 'stop', 'record', 'capture', 'panic'] as const;
+const TRIGGER_ACTIONS = ['none', 'run', 'stop', 'record', 'capture', 'panic'] as const;
 
 const triggerActionLabels = (): Record<string, string> => ({
     none: _('Nothing yet'),
     run: _('Starts'),
-    pause: _('Pauses'),
     stop: _('Stops'),
     record: _('Starts or stops recording'),
     capture: _('Captures a step'),
@@ -565,14 +563,14 @@ function shortcutAccel(text: string): string | null {
 }
 
 /** The actions that name a macro; the rest act on their own. */
-const MACRO_TRIGGER_ACTIONS: readonly string[] = ['run', 'pause', 'stop'];
+const MACRO_TRIGGER_ACTIONS: readonly string[] = ['run', 'stop'];
 
 /**
  * The keyboard shortcuts, by settings key, and what each does — said the way a
  * trigger's action is, since they share one list.
  */
 const keyboardShortcuts = (): [string, string][] => [
-    ['run-macro', _('Starts or pauses everything switched on')],
+    ['run-macro', _('Starts or stops everything switched on')],
     ['record-toggle', _('Starts or stops recording')],
     ['capture-step', _('Captures a step')],
     ['panic-stop', _('Emergency stop')],
@@ -690,15 +688,13 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
     /** Where runs are, as the shell last said — see `src/live.ts`. */
     private _running = '';
     private _runsSubscription = 0;
-    /** The ▶ beside each macro's name, by macro id: it becomes a pause. */
     /** Start and Stop on the page's top line, painted with what is running. */
     private _runControls: { start: Gtk.Button; stop: Gtk.Button } | null = null;
     /** Each macro's line, marked while that macro runs — it may be folded. */
     private _macroRows = new Map<string, Gtk.Widget>();
 
-    // The selected row: click one and a recording goes there, and the macro
-    // holding it continues from there. One across the whole page, in whichever
-    // macro. Kept in settings rather than in a widget because the shell is what
+    // The selected row: click one and a recording goes there. One across the
+    // whole page, in whichever macro. Kept in settings rather than in a widget because the shell is what
     // acts on it, and because a rebuild of the page must not lose it.
     // "end:<macroId>" is the end of a macro, "after:<stepId>" a step,
     // "in:<stepId>:<branch>" a body.
@@ -1339,9 +1335,8 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
             this._rebuildMacros();
         });
         const headerButtons = new Gtk.Box({ spacing: 6, valign: Gtk.Align.CENTER });
-        // Start and Stop are for everything: every macro switched on starts —
-        // each where its selected row is, or at its top — and Stop ends them
-        // all. Which macros take part is their switch, not a button of their own.
+        // Start and Stop are for everything: every macro switched on starts
+        // from its top, and Stop ends them all. Which macros take part is their switch, not a button of their own.
         const labelled = (icon: string, label: string, tooltip: string, onClick: () => void) => {
             const content = new Gtk.Box({ spacing: 6 });
             content.append(new Gtk.Image({ icon_name: icon }));
@@ -1452,31 +1447,16 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
     }
 
     /**
-     * Paint the mark: on the row Run starts from and a recording goes into,
-     * turning red while a recording is actually running — the point of showing
-     * it here at all is that the panel icon is a long way from the body you
-     * chose.
+     * Paint the mark on the row a recording goes into, turning red while a
+     * recording is actually running — the point of showing it here at all is
+     * that the panel icon is a long way from the body you chose.
      */
     private _applyRecordTarget(): void {
         clearClasses(this._markedRow, RECORD_CLASSES);
 
-        // A selection nothing on the page answers to — none yet, or one left in
-        // a macro that has since gone — becomes the first step of the macro
-        // being worked on, so a macro opened for the first time says out loud
-        // that it starts at the top. Written back rather than only painted:
-        // this is the step Run begins at, and a mark shown on one row while the
-        // run obeys another would be worse than no mark at all.
         const macro = this._store.activeMacro;
-        const first = macro?.body[0];
-        // A folded macro has no rows to find the selection among, which is not
-        // the same as the selection being gone: it stays where it was.
-        if (macro && first && !this._macroFolded(macro) &&
-            !this._targetRows.has(this._settings.get_string('record-into'))) {
-            this._selectTarget(macro.id, `after:${first.id}`);
-        }
-
-        // A macro with nothing in it yet has only its "add step here" row to
-        // offer, which is where a recording would land anyway.
+        // No selection, or one that has since gone: a recording lands at the
+        // end of the macro, so that is the row to mark.
         const target = this._settings.get_string('record-into');
         const row = this._targetRows.get(target)
             ?? this._targetRows.get(`end:${macro?.id ?? ''}`);
@@ -1617,9 +1597,7 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
 
     /**
      * Register a row under its target name, for the painter to find, and make a
-     * click on it the selection. One mark with two jobs: it is where a
-     * recording lands, and it is the step Run starts from — so pointing at a
-     * row is how you say "start here", and the blue on it is the answer.
+     * click on it the selection: it is where a recording lands.
      *
      * On the default bubble phase, which is the whole difference from the last
      * time rows took a click. A press that a button, a dropdown or an entry on
@@ -3521,9 +3499,8 @@ export default class MacroclickwerkPreferences extends ExtensionPreferences {
     /**
      * The menu a step's row opens on a right click.
      *
-     * Start, at the top of the page, runs every macro switched on, each
-     * from its selected row; this is the one thing it does not do: "Run this
-     * step only" does the one step and stops, for the kinds that are one
+     * Start, at the top of the page, runs every macro switched on from its
+     * top; "Run this step only" does the one step and stops, for the kinds that are one
      * action each, to try it without running anything else.
      */
     private _stepMenu(macro: Macro, step: Step, row: Gtk.Widget, x: number, y: number): void {

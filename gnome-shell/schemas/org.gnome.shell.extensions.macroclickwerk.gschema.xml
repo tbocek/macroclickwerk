@@ -28,12 +28,7 @@
 
         <!-- The row selected in the editor: "after:abc123" for a step,
              "in:abc123:body" for one of its bodies, "end:macroId" or empty for
-             the end of a macro. It is where a recording lands, and — for a step —
-             where the run of the macro holding it starts, so there is one mark
-             for "here" rather than two.
-             The shell writes it too: pausing marks the step it stopped on, a
-             failure marks the step that threw, and a run that reaches the end
-             clears it. It lives out here rather than in a widget so it survives
+             the end of a macro. It is where a recording lands. It lives out here rather than in a widget so it survives
              a rebuild of the editor, and so both processes can see it. -->
         <key name="record-into" type="s">
             <default>''</default>
@@ -167,8 +162,8 @@
 
         <key name="run-macro" type="as">
             <default><![CDATA[['<Control><Shift>F6']]]></default>
-            <summary>Run or pause the macros that are switched on</summary>
-            <description>Starts every macro switched on, or pauses them. With one running, pressing it again continues from the step it paused on; Stop in the panel menu goes back to starting at the top.</description>
+            <summary>Start or stop the macros that are switched on</summary>
+            <description>Starts every macro switched on from the top, or stops them if any are running.</description>
         </key>
 
         <key name="record-toggle" type="as">

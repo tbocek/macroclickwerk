@@ -10,7 +10,6 @@ import St from 'gi://St';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import type { MacroStore } from '../src/store.js';
-import { describeStep, findStep, resolveRunStart, type Macro, type Step } from '../src/model.js';
 import { clearProblems, listProblems, onProblemsChanged, type Problem } from '../src/problems.js';
 
 /**
@@ -30,12 +29,10 @@ export interface PopupDeps {
     store: MacroStore;
     /** Ids of the macros running right now — several can be, side by side. */
     runningMacroIds: () => string[];
-    isPaused: () => boolean;
+    /** Whether a run is holding because the pointer is over this menu. */
+    isHolding: () => boolean;
     isRecording: () => boolean;
-    /** The editor's selected row, which is also where a run continues from. */
-    resumeStep: () => string;
     onEnabledChanged: (enabled: boolean) => void;
-    /** Halt and forget the resume point, as opposed to the switch, which pauses. */
     onStop: () => void;
     onOpenPreferences: () => void;
 }
@@ -59,8 +56,6 @@ function wrappingLabel(text: string, styleClass: string): St.Label {
 export class MacroPopup {
     private _deps: PopupDeps;
     private _switchItem: PopupMenu.PopupSwitchMenuItem;
-    /** The item's own title label. Real, but missing from the shell's typings. */
-    private _switchLabel: St.Label;
     private _statusLabel: St.Label;
     private _detailLabel: St.Label;
     private _updatingSwitch = false;
@@ -77,7 +72,6 @@ export class MacroPopup {
         this._deps = deps;
 
         this._switchItem = new PopupMenu.PopupSwitchMenuItem('Run', false);
-        this._switchLabel = (this._switchItem as unknown as { label: St.Label }).label;
         this._switchItem.connect('toggled', (_item, state: boolean) => {
             if (this._updatingSwitch) {
                 return;
@@ -188,25 +182,16 @@ export class MacroPopup {
             ? store.getMacro(runningIds[0])
             : enabled.length === 1 ? enabled[0] : null;
 
-        // Where the next run would pick up: the row selected in the editor,
-        // which a pause and a failure also write. Only the macro holding the
-        // step continues from it; the rest start at the top, and a mark in a
-        // macro that is switched off does nothing at all.
-        const resumeAt = this._resumeStep(enabled);
-
         this._updatingSwitch = true;
         this._switchItem.setToggleState(running);
         this._updatingSwitch = false;
-        // The switch is the same key either way; the word just says which of the
-        // two it will do next.
-        this._switchLabel.text = !running && resumeAt ? 'Continue' : 'Run';
-        this._stopItem.visible = running || resumeAt !== undefined;
+        this._stopItem.visible = running;
 
         const many = `${runningIds.length} macros`;
         if (this._deps.isRecording()) {
             const into = store.activeMacro;
             this._statusLabel.text = into ? `Recording into “${into.name}”` : 'Recording';
-        } else if (running && this._deps.isPaused()) {
+        } else if (running && this._deps.isHolding()) {
             this._statusLabel.text = one ? `Holding — “${one.name}”` : `Holding — ${many}`;
         } else if (running) {
             this._statusLabel.text = one ? `Running “${one.name}”` : `Running ${many}`;
@@ -214,8 +199,6 @@ export class MacroPopup {
             this._statusLabel.text = store.macros.length === 0
                 ? 'No macros yet'
                 : 'Nothing switched on';
-        } else if (resumeAt) {
-            this._statusLabel.text = `Continues at ${describeStep(resumeAt)}`;
         } else if (one) {
             this._statusLabel.text = `Idle — “${one.name}” is on`;
         } else {
@@ -226,22 +209,6 @@ export class MacroPopup {
         this._detailLabel.visible = this._message !== '';
 
         this._refreshProblems();
-    }
-
-    /**
-     * The step a run would continue at, from the editor's selection. Searched
-     * across the enabled macros: whichever one holds it is the one that starts
-     * there, and a selection in a macro that is switched off is just a cursor.
-     */
-    private _resumeStep(enabled: Macro[]): Step | undefined {
-        const raw = this._deps.resumeStep();
-        for (const macro of enabled) {
-            const id = resolveRunStart(macro.body, raw);
-            if (id) {
-                return findStep(macro.body, id)?.step;
-            }
-        }
-        return undefined;
     }
 
     /**

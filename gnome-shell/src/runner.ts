@@ -60,7 +60,7 @@ export interface RunnerCallbacks {
      * Asked before each step. Return true to hold the run. Pull rather than
      * push, so nothing has to be wired into the input path to answer it.
      */
-    shouldPause?: () => boolean;
+    shouldHold?: () => boolean;
     /**
      * Start or stop another macro, for the steps that do that. `at` is the step
      * a start should begin from, empty for the top. Returns a reason when it
@@ -140,7 +140,7 @@ const MAX_MOVE_ITERATIONS = 12;
  * mouse and clicking never gets close to being this quick.
  */
 const SETTLE_BEFORE_CLICK_MS = 50;
-const PAUSE_POLL_MS = 120;
+const HOLD_POLL_MS = 120;
 /**
  * How far a nudge has to ask for before what came of it says anything about the
  * acceleration curve. Under this, rounding and the pointer's own sub-pixel
@@ -196,18 +196,18 @@ export class MacroRunner {
      * editor knows to stop offering the choice.
      */
     private _inputEdge: 'press' | 'release' | null = null;
-    private _paused = false;
+    private _holding = false;
     private _path: RunningStep[] = [];
     private _failedAt = '';
-    private _failedStepId = '';
     /** Which macro is running, so a step naming "this one" can name it. */
     private _macroId = '';
     /**
      * Ids from the macro body down to the step this run starts at, outermost
-     * first. Consumed on the way down and empty for the rest of the run, so
-     * only the first pass through each list is affected.
+     * first — set only by a Start step that names one. Consumed on the way
+     * down and empty for the rest of the run, so only the first pass through
+     * each list is affected.
      */
-    private _resume: string[] = [];
+    private _startPath: string[] = [];
     /**
      * Empty repeats already complained about, by step id. Per run, and per step
      * rather than one flag for all of them: an empty repeat inside a loop would
@@ -243,84 +243,60 @@ export class MacroRunner {
         return this._running;
     }
 
-    get paused(): boolean {
-        return this._paused;
+    /** Whether the run is holding because the pointer is over the menu. */
+    get holding(): boolean {
+        return this._holding;
     }
 
     /**
-     * The innermost step being executed right now, or '' when nothing is. Read
-     * before stopping a run, to record where to pick it up again.
-     */
-    get currentStepId(): string {
-        return this._holdingBefore
-            || (this._path.length > 0 ? this._path[this._path.length - 1].id : '');
-    }
-
-    /**
-     * The step a run is holding in front of while the pointer is over the
-     * menu. It has not started, and the one before it has finished, so the
-     * path names neither — but it is where a pause pressed now has to
-     * continue from, and pausing from the panel always happens over the menu.
-     */
-    private _holdingBefore = '';
-
-    /** The step that threw, after a run ended in an error. */
-    get failedStepId(): string {
-        return this._failedStepId;
-    }
-
-    /**
-     * Hold between steps for as long as the pause check says so — used while the
+     * Hold between steps for as long as the hold check says so — used while the
      * pointer is over our own menu, so a macro cannot click its own UI. Polled
      * rather than signalled: the alternative was making the menu actor reactive
      * to get hover events, which swallowed the clicks meant for the menu.
      */
-    private async _waitWhilePaused(): Promise<void> {
+    private async _waitWhileHolding(): Promise<void> {
         let announced = false;
-        while (!this._cancelled && this._callbacks.shouldPause?.()) {
+        while (!this._cancelled && this._callbacks.shouldHold?.()) {
             if (!announced) {
                 announced = true;
-                this._paused = true;
+                this._holding = true;
                 this._turn?.give(this);
-                // Not "paused": that word now belongs to the deliberate kind,
-                // the one you continue from. This is the run holding its breath.
                 this._status('Holding — pointer is over the menu');
             }
-            await this._sleep(PAUSE_POLL_MS);
+            await this._sleep(HOLD_POLL_MS);
         }
         if (announced) {
-            this._paused = false;
-            this._status('Resumed');
+            this._holding = false;
+            this._status('Running');
         }
     }
 
     // --- lifecycle ---------------------------------------------------------
 
     /**
-     * `resumeAt` is the id of a step to start at instead of the beginning. A step
-     * that is not in this macro — one left over from an edit, or from a different
-     * macro — starts the run from the top rather than not running at all.
+     * `at` is the id of a step to start at instead of the beginning — what a
+     * Start step names. A step that is not in this macro — one left over from
+     * an edit — starts the run from the top rather than not running at all.
      */
-    async run(macro: Macro, resumeAt = ''): Promise<void> {
+    async run(macro: Macro, at = ''): Promise<void> {
         if (this._running) {
             return;
         }
         this._running = true;
         this._cancelled = false;
-        this._paused = false;
+        this._holding = false;
         this._path = [];
         this._failedAt = '';
-        this._failedStepId = '';
         this._macroId = macro.id;
         this._turn = macroExclusive(macro) ? this._sharedTurn : null;
         this._inputEdge = null;
         this._warnedEmptyLoops.clear();
         this._held.clear();
-        this._resume = resumeAt ? pathToStep(macro.body, resumeAt) : [];
+        this._startPath = at ? pathToStep(macro.body, at) : [];
         this._callbacks.onRunningChanged?.(true);
 
-        const from = this._resume.length > 0
-            ? findStep(macro.body, resumeAt)?.step
+        const from = this._startPath.length > 0
+            ? findStep(macro.body, at)?.step
             : undefined;
         this._status(from
             ? `Running “${macro.name}” from ${describeStep(from, this._callbacks.macroName)}`
@@ -423,7 +399,7 @@ export class MacroRunner {
      *
      * A run that is stopped lets go the same way. Stopping one macro while
      * another is going cannot use the daemon's stop, for the same reason, so
-     * without this a pause or a ■ in the middle of a hold left the key down.
+     * without this a stop in the middle of a hold left the key down.
      */
     private async _releaseHeld(): Promise<void> {
         const codes = [...this._held].reverse();
@@ -479,18 +455,18 @@ export class MacroRunner {
     // --- interpreter -------------------------------------------------------
 
     /**
-     * `depth` is how far down the resume chain this list sits. Only the first
+     * `depth` is how far down the start path this list sits. Only the first
      * list at each depth can start part-way in: by the time a loop comes round
      * again the chain has been consumed, so the second iteration runs whole.
      */
     private async _runList(steps: Step[], depth = 0): Promise<Signal> {
         let index = 0;
-        if (depth < this._resume.length) {
-            const at = steps.findIndex(step => step.id === this._resume[depth]);
+        if (depth < this._startPath.length) {
+            const at = steps.findIndex(step => step.id === this._startPath[depth]);
             if (at < 0) {
-                // The macro was edited after the resume point was set. Running
+                // The macro was edited after the start step was chosen. Running
                 // the whole list beats silently skipping it.
-                this._resume = [];
+                this._startPath = [];
             } else {
                 index = at;
             }
@@ -511,37 +487,32 @@ export class MacroRunner {
     private async _runStep(step: Step, depth = 0): Promise<Signal> {
         // Arrived at the step this run was told to start from; everything from
         // here on is an ordinary run.
-        if (this._resume.length === depth + 1 && this._resume[depth] === step.id) {
-            this._resume = [];
+        if (this._startPath.length === depth + 1 && this._startPath[depth] === step.id) {
+            this._startPath = [];
         }
 
         // Wait and On Event stand still, which needs no turn: they start at
         // once, so an On Event is listening from the moment it is reached. A
         // Wait that keeps the turn is the exception — it holds the others off.
         const needsTurn = step.kind !== 'onevent' && !(step.kind === 'wait' && !step.keepTurn);
-        this._holdingBefore = step.id;
-        try {
-            for (;;) {
-                await this._waitWhilePaused();
-                if (this._cancelled) {
-                    return 'stop';
-                }
-                if (!needsTurn) {
-                    break;
-                }
-                await this._turn?.take(this);
-                if (this._cancelled) {
-                    return 'stop';
-                }
-                // The pointer may have reached the menu while this run waited
-                // for the turn: hold again — which hands the turn on — rather
-                // than act over it.
-                if (!this._callbacks.shouldPause?.()) {
-                    break;
-                }
+        for (;;) {
+            await this._waitWhileHolding();
+            if (this._cancelled) {
+                return 'stop';
             }
-        } finally {
-            this._holdingBefore = '';
+            if (!needsTurn) {
+                break;
+            }
+            await this._turn?.take(this);
+            if (this._cancelled) {
+                return 'stop';
+            }
+            // The pointer may have reached the menu while this run waited
+            // for the turn: hold again — which hands the turn on — rather
+            // than act over it.
+            if (!this._callbacks.shouldHold?.()) {
+                break;
+            }
         }
         // A container stays on the path for as long as its body runs, so the
         // editor can mark the loop you are in as well as the step inside it.
@@ -555,7 +526,6 @@ export class MacroRunner {
             // is why the first one to write wins.
             if (!this._failedAt) {
                 this._failedAt = this._where();
-                this._failedStepId = step.id;
             }
             throw error;
         } finally {
@@ -649,12 +619,12 @@ export class MacroRunner {
             }
 
             case 'if': {
-                // Resuming into one of the branches: take the branch the resume
-                // point is in without asking the condition again. Re-evaluating
+                // Starting inside one of the branches: take the branch the start
+                // step is in without asking the condition again. Re-evaluating
                 // could send the run down the other branch, which would skip the
-                // step you asked to continue from.
-                if (this._resume[depth] === step.id && this._resume.length > depth + 1) {
-                    const next = this._resume[depth + 1];
+                // step you asked to start at.
+                if (this._startPath[depth] === step.id && this._startPath.length > depth + 1) {
+                    const next = this._startPath[depth + 1];
                     const branch = step.then.some(s => s.id === next) ? step.then
                         : (step.else ?? []).some(s => s.id === next) ? step.else ?? []
                         : null;
